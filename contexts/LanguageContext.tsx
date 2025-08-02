@@ -1,0 +1,188 @@
+"use client"
+import type React from "react"
+import { createContext, useContext, useState } from "react"
+
+type Language = "en" | "fr"
+
+interface LanguageContextType {
+  language: Language
+  setLanguage: (lang: Language) => void
+  t: (key: string) => string
+}
+
+const translations = {
+  en: {
+    "nav.dashboard": "Dashboard",
+    "nav.browse": "Browse",
+    "nav.inbox": "Inbox",
+    "nav.payment": "Payment",
+    "nav.settings": "Settings",
+    "nav.login": "Login",
+    "nav.register": "Join Now",
+    "nav.logout": "Logout",
+    "hero.title": "Find Your Perfect Sugar Match 💕",
+    "hero.subtitle": "Connect with generous Sugar Mommies & Daddies worldwide",
+    "welcome.message": "Welcome to CashyDate!",
+    "payment.title": "Unlock Premium Features",
+    "payment.subtitle": "Get unlimited access to all profiles and messages",
+    "browse.title": "Browse Profiles",
+    "browse.subtitle": "Discover amazing sugar daddies and mommies",
+    "browse.noProfiles": "No profiles found",
+    "browse.loadMore": "Load More",
+    "profile.age": "Age",
+    "profile.location": "Location",
+    "profile.bio": "Bio",
+    "profile.interests": "Interests",
+    "profile.lookingFor": "Looking For",
+    "profile.like": "Like",
+    "profile.pass": "Pass",
+    "profile.message": "Message",
+    "profile.viewProfile": "View Profile",
+    "match.title": "It's a Match!",
+    "match.subtitle": "You and {name} liked each other",
+    "match.sendMessage": "Send Message",
+    "match.keepSwiping": "Keep Swiping",
+    "messaging.title": "Messages",
+    "messaging.typeMessage": "Type a message...",
+    "messaging.send": "Send",
+    "messaging.typing": "is typing...",
+    "messaging.online": "Online",
+    "messaging.offline": "Offline",
+    "messaging.upgradeRequired": "Upgrade to Premium",
+    "messaging.upgradeMessage": "Unlock unlimited messaging with premium membership",
+    "messaging.upgrade": "Upgrade Now",
+    "notifications.newLike": "Someone liked your profile!",
+    "notifications.newMessage": "New message received",
+    "notifications.newMatch": "You have a new match!",
+    "settings.title": "Settings",
+    "settings.profile": "Profile Settings",
+    "settings.privacy": "Privacy Settings",
+    "settings.notifications": "Notification Settings",
+    "settings.account": "Account Settings",
+    "settings.language": "Language",
+    "settings.save": "Save Changes",
+    "dashboard.title": "Dashboard",
+    "dashboard.welcome": "Welcome back!",
+    "dashboard.matches": "Matches",
+    "dashboard.likes": "Likes",
+    "dashboard.views": "Profile Views",
+    "dashboard.messages": "Messages",
+    "about.title": "About CashyDate",
+    "about.mission": "Our Mission",
+    "about.features": "Why Choose CashyDate?",
+    "about.testimonials": "Success Stories",
+    "about.joinNow": "Join Now - It's Free!",
+    "about.browseProfiles": "Browse Profiles",
+    "contact.title": "Contact Us",
+    "contact.subtitle": "Get in touch with our team",
+    "help.title": "Help Center",
+    "help.subtitle": "Find answers to your questions",
+    "faq.title": "Frequently Asked Questions",
+    "faq.subtitle": "Common questions and answers",
+    "safety.title": "Safety Guidelines",
+    "safety.subtitle": "Your safety is our priority",
+    "privacy.title": "Privacy Policy",
+    "privacy.subtitle": "How we protect your data",
+    "terms.title": "Terms of Service",
+    "terms.subtitle": "Terms and conditions",
+    "careers.title": "Careers",
+    "careers.subtitle": "Join our team",
+  },
+  fr: {
+    "nav.dashboard": "Tableau de bord",
+    "nav.browse": "Parcourir",
+    "nav.inbox": "Messages",
+    "nav.payment": "Paiement",
+    "nav.settings": "Paramètres",
+    "nav.login": "Connexion",
+    "nav.register": "Rejoindre",
+    "nav.logout": "Déconnexion",
+    "hero.title": "Trouvez votre Sugar Match parfait 💕",
+    "hero.subtitle": "Connectez-vous avec des Sugar Mommies et Daddies généreux",
+    "welcome.message": "Bienvenue sur CashyDate!",
+    "payment.title": "Débloquer les fonctionnalités Premium",
+    "payment.subtitle": "Accès illimité à tous les profils et messages",
+    "browse.title": "Parcourir les Profils",
+    "browse.subtitle": "Découvrez d'incroyables sugar daddies et mommies",
+    "browse.noProfiles": "Aucun profil trouvé",
+    "browse.loadMore": "Charger Plus",
+    "profile.age": "Âge",
+    "profile.location": "Localisation",
+    "profile.bio": "Bio",
+    "profile.interests": "Intérêts",
+    "profile.lookingFor": "Recherche",
+    "profile.like": "J'aime",
+    "profile.pass": "Passer",
+    "profile.message": "Message",
+    "profile.viewProfile": "Voir le Profil",
+    "match.title": "C'est un Match!",
+    "match.subtitle": "Vous et {name} vous êtes aimés",
+    "match.sendMessage": "Envoyer un Message",
+    "match.keepSwiping": "Continuer à Swiper",
+    "messaging.title": "Messages",
+    "messaging.typeMessage": "Tapez un message...",
+    "messaging.send": "Envoyer",
+    "messaging.typing": "tape...",
+    "messaging.online": "En ligne",
+    "messaging.offline": "Hors ligne",
+    "messaging.upgradeRequired": "Passer au Premium",
+    "messaging.upgradeMessage": "Débloquez la messagerie illimitée avec l'abonnement premium",
+    "messaging.upgrade": "Passer au Premium",
+    "notifications.newLike": "Quelqu'un a aimé votre profil!",
+    "notifications.newMessage": "Nouveau message reçu",
+    "notifications.newMatch": "Vous avez un nouveau match!",
+    "settings.title": "Paramètres",
+    "settings.profile": "Paramètres du Profil",
+    "settings.privacy": "Paramètres de Confidentialité",
+    "settings.notifications": "Paramètres de Notification",
+    "settings.account": "Paramètres du Compte",
+    "settings.language": "Langue",
+    "settings.save": "Sauvegarder",
+    "dashboard.title": "Tableau de Bord",
+    "dashboard.welcome": "Bon retour!",
+    "dashboard.matches": "Matchs",
+    "dashboard.likes": "J'aime",
+    "dashboard.views": "Vues du Profil",
+    "dashboard.messages": "Messages",
+    "about.title": "À Propos de CashyDate",
+    "about.mission": "Notre Mission",
+    "about.features": "Pourquoi Choisir CashyDate?",
+    "about.testimonials": "Histoires de Succès",
+    "about.joinNow": "Rejoindre Maintenant - C'est Gratuit!",
+    "about.browseProfiles": "Parcourir les Profils",
+    "contact.title": "Nous Contacter",
+    "contact.subtitle": "Contactez notre équipe",
+    "help.title": "Centre d'Aide",
+    "help.subtitle": "Trouvez des réponses à vos questions",
+    "faq.title": "Questions Fréquemment Posées",
+    "faq.subtitle": "Questions et réponses communes",
+    "safety.title": "Directives de Sécurité",
+    "safety.subtitle": "Votre sécurité est notre priorité",
+    "privacy.title": "Politique de Confidentialité",
+    "privacy.subtitle": "Comment nous protégeons vos données",
+    "terms.title": "Conditions d'Utilisation",
+    "terms.subtitle": "Termes et conditions",
+    "careers.title": "Carrières",
+    "careers.subtitle": "Rejoignez notre équipe",
+  },
+}
+
+const LanguageContext = createContext<LanguageContextType | undefined>(undefined)
+
+export function LanguageProvider({ children }: { children: React.ReactNode }) {
+  const [language, setLanguage] = useState<Language>("en")
+
+  const t = (key: string): string => {
+    return translations[language][key as keyof typeof translations.en] || key
+  }
+
+  return <LanguageContext.Provider value={{ language, setLanguage, t }}>{children}</LanguageContext.Provider>
+}
+
+export function useLanguage() {
+  const context = useContext(LanguageContext)
+  if (context === undefined) {
+    throw new Error("useLanguage must be used within a LanguageProvider")
+  }
+  return context
+}
