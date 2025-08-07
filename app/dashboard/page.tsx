@@ -1,5 +1,5 @@
 "use client"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { useUser } from "@/contexts/UserContext"
 import { useLanguage } from "@/contexts/LanguageContext"
@@ -7,30 +7,136 @@ import Navbar from "@/components/Navbar"
 import ProfileCard from "@/components/ProfileCard"
 import { Heart, MessageCircle, Lock, Users, TrendingUp, Bell } from "lucide-react"
 import ProfileModal from "@/components/ProfileModal"
+import { supabase } from "@/lib/supabase"
+
+interface Profile {
+  id: string;
+  name: string;
+  age: number;
+  country: string;
+  role: 'sugar' | 'seeker';
+  image: string;
+  isOnline: boolean;
+  lastActive: string;
+  bio: string;
+  occupation: string;
+  education: string;
+  gender: string;
+  isPremium: boolean;
+  photos: string[];
+  interests: string[];
+  distance?: string;
+}
 
 export default function DashboardPage() {
   const router = useRouter()
   const { user, isLoggedIn } = useUser()
   const { t } = useLanguage()
 
-  const [selectedProfile, setSelectedProfile] = useState<any>(null)
+  const [selectedProfile, setSelectedProfile] = useState<Profile | null>(null)
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
   const [likedProfiles, setLikedProfiles] = useState<Set<string>>(new Set())
   const [userLocation, setUserLocation] = useState<{lat: number, lng: number} | null>(null)
+  const [realProfiles, setRealProfiles] = useState<Profile[]>([])
+  const [loading, setLoading] = useState(true)
+  const [filters, setFilters] = useState({
+    gender: "",
+    country: "",
+    role: "",
+    search: "",
+  })
 
+  // Auto-detect country on load
   useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setUserLocation({
-            lat: position.coords.latitude,
-            lng: position.coords.longitude
-          })
-        },
-        (error) => console.log("GPS Error:", error)
-      )
+    const detectCountry = async () => {
+      try {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            async (position) => {
+              setUserLocation({
+                lat: position.coords.latitude,
+                lng: position.coords.longitude
+              })
+              const res = await fetch(
+                `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${position.coords.latitude}&longitude=${position.coords.longitude}&localityLanguage=en`
+              )
+              const data = await res.json()
+              if (data.countryName) {
+                setFilters(prev => ({ ...prev, country: data.countryName }))
+              }
+            },
+            (error) => console.log("GPS Error:", error)
+          )
+          return
+        }
+
+        const ipRes = await fetch("https://ipapi.co/json/")
+        const ipData = await ipRes.json()
+        if (ipData.country_name) {
+          setFilters(prev => ({ ...prev, country: ipData.country_name }))
+        }
+      } catch (error) {
+        console.log("Country detection failed:", error)
+      }
     }
+
+    detectCountry()
   }, [])
+
+  // Fetch real profiles from database (updated to match your schema)
+  useEffect(() => {
+   const fetchRealProfiles = async () => {
+  if (!user?.id) return;
+  
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select(`
+        id,
+        name,
+        age,
+        country,
+        role,
+        profile_pictures,
+        bio,
+        gender,
+        is_premium,
+        created_at
+      `)
+      .neq('id', user.id)
+      .eq('is_blocked', false)
+      .eq('deleted', false)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+
+    const formatted: Profile[] = data.map(p => ({
+      id: p.id,
+      name: p.name,
+      age: p.age,
+      country: p.country,
+      role: p.role,
+      image: p.profile_pictures?.[0] || "/placeholder.svg",
+      isOnline: false,
+      lastActive: "Recently", // Required field
+      bio: p.bio || "No bio yet",
+      occupation: "Not specified",
+      education: "Not specified",
+      gender: p.gender || "Not specified",
+      isPremium: p.is_premium || false,
+      photos: p.profile_pictures || ["/placeholder.svg"],
+      interests: []
+    }));
+
+    setRealProfiles(formatted);
+  } catch (error) {
+    console.error("Error fetching profiles:", error);
+  } finally {
+    setLoading(false);
+  }
+}
+    fetchRealProfiles()
+  }, [user?.id, userLocation])
 
   useEffect(() => {
     if (!isLoggedIn) {
@@ -38,10 +144,27 @@ export default function DashboardPage() {
     }
   }, [isLoggedIn, router])
 
-  if (!isLoggedIn || !user) {
-    return null
+  // Helper functions
+  const formatLastActive = (timestamp: string) => {
+    if (!timestamp) return "Recently"
+    const now = new Date()
+    const lastActive = new Date(timestamp)
+    const diffMinutes = Math.floor((now.getTime() - lastActive.getTime()) / 60000)
+    
+    if (diffMinutes < 1) return "Just now"
+    if (diffMinutes < 60) return `${diffMinutes} mins ago`
+    if (diffMinutes < 1440) return `${Math.floor(diffMinutes/60)} hours ago`
+    return `${Math.floor(diffMinutes/1440)} days ago`
   }
-// Expanded to 10 profiles with realistic data
+
+  const calculateDistance = (location: {lat: number, lng: number}) => {
+    if (!userLocation) return "Nearby"
+    // Simple random distance for demo - replace with real calculation
+    const distances = ["1 km", "3 km", "5 km", "8 km", "10 km"]
+    return distances[Math.floor(Math.random() * distances.length)]
+  }
+
+   // Mock profiles data (unchanged)
   const mockProfiles = [
     {
       id: "1",
@@ -59,7 +182,7 @@ export default function DashboardPage() {
       interests: ["Travel", "Fine Dining", "Business", "Fashion"],
       photos: ["/placeholder.svg?height=400&width=400"],
     },
-    {
+ {
       id: "2",
       name: "Marcus",
       age: 45,
@@ -204,23 +327,48 @@ export default function DashboardPage() {
       photos: ["/placeholder.svg?height=400&width=400"],
     }
   ]
-  const sortedProfiles = [...mockProfiles].sort((a, b) => {
-    if (a.isOnline && !b.isOnline) return -1
-    if (!a.isOnline && b.isOnline) return 1
-    if (userLocation) {
-      return parseInt(a.distance) - parseInt(b.distance)
-    }
-    return 0
-  })
+
+  // Combine mock and real profiles
+  const allProfiles = useMemo(() => [
+    ...realProfiles,
+    ...mockProfiles.filter(mock => !realProfiles.some(real => real.id === mock.id))
+  ].slice(0, 10), [realProfiles, mockProfiles])
+
+  // Filter profiles
+  const filteredProfiles = useMemo(() => {
+    return allProfiles.filter((profile) => {
+      const searchTerm = filters.search.toLowerCase();
+      return (
+        (!filters.search || 
+         profile.name.toLowerCase().includes(searchTerm) || 
+         profile.country.toLowerCase().includes(searchTerm)) &&
+  (!filters.gender || 
+ (profile as Profile).gender.toLowerCase() === filters.gender.toLowerCase()) &&
+        (!filters.country || profile.country.toLowerCase().includes(filters.country.toLowerCase())) &&
+        (!filters.role || profile.role === filters.role)
+      );
+    });
+  }, [allProfiles, filters])
+
+  const sortedProfiles = useMemo(() => {
+    return [...filteredProfiles].sort((a, b) => {
+      if (a.isOnline && !b.isOnline) return -1
+      if (!a.isOnline && b.isOnline) return 1
+      if (userLocation && a.distance && b.distance) {
+        return parseInt(a.distance) - parseInt(b.distance)
+      }
+      return 0
+    })
+  }, [filteredProfiles, userLocation])
 
   const stats = [
     { icon: Users, label: "Profile Views", value: "127", color: "text-pink-400" },
     { icon: Heart, label: "Likes Received", value: "43", color: "text-red-400" },
-    { icon: MessageCircle, label: "Messages", value: user.hasPaid ? "12" : "🔒", color: "text-blue-400" },
+    { icon: MessageCircle, label: "Messages", value: user?.hasPaid ? "12" : "🔒", color: "text-blue-400" },
     { icon: TrendingUp, label: "Match Rate", value: "89%", color: "text-green-400" },
   ]
 
-  const handleProfileClick = (profile: any) => {
+  const handleProfileClick = (profile: Profile) => {
     setSelectedProfile(profile)
     setIsProfileModalOpen(true)
   }
@@ -247,6 +395,18 @@ export default function DashboardPage() {
     }
     setLikedProfiles(newLikedProfiles)
     alert(`Like sent to ${selectedProfile?.name}!`)
+  }
+
+  if (!isLoggedIn || !user) {
+    return null
+  }
+
+  if (loading) {
+    return (
+      <div className="flex justify-center items-center h-screen">
+        <div className="animate-spin rounded-full h-32 w-32 border-t-2 border-b-2 border-purple-500"></div>
+      </div>
+    )
   }
 
   return (
@@ -293,7 +453,7 @@ export default function DashboardPage() {
             ))}
           </div>
 
-          {/* Featured Profiles - Now with 10 profiles and 3D effects */}
+          {/* Featured Profiles */}
           <div className="mb-8">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-2xl font-bold text-white">Featured Profiles</h2>
@@ -305,33 +465,52 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            <div className="grid md:grid-cols-2 lg:grid-cols-5 gap-6">
-              {sortedProfiles.map((profile) => (
-                <div 
-                  key={profile.id} 
-                  className="relative transition-all duration-500 hover:scale-105 hover:z-10"
-                  style={{
-                    transformStyle: 'preserve-3d',
-                    perspective: '1000px'
-                  }}
+            {sortedProfiles.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-96">
+                <h3 className="text-xl font-semibold">No profiles found</h3>
+                <p className="text-gray-500">Try adjusting your filters</p>
+                <button 
+                  onClick={() => setFilters({
+                    gender: "",
+                    country: "",
+                    role: "",
+                    search: ""
+                  })}
+                  className="mt-4 px-4 py-2 bg-purple-600 text-white rounded-lg"
                 >
-                  <div className="relative w-full h-full transition-transform duration-500 hover:rotate-y-12">
-                    <ProfileCard
-                      profile={profile}
-                      showPaywall={!user.hasPaid}
-                      onClick={() => handleProfileClick(profile)}
-                    />
-                    {likedProfiles.has(profile.id) && (
-                      <div className="absolute top-4 right-4 bg-red-500 rounded-full p-2">
-                        <Heart className="w-4 h-4 text-white fill-current" />
-                      </div>
-                    )}
+                  Reset Filters
+                </button>
+              </div>
+            ) : (
+              <div className="grid md:grid-cols-2 lg:grid-cols-5 gap-6">
+                {sortedProfiles.map((profile) => (
+                  <div 
+                    key={profile.id} 
+                    className="relative transition-all duration-500 hover:scale-105 hover:z-10"
+                    style={{
+                      transformStyle: 'preserve-3d',
+                      perspective: '1000px'
+                    }}
+                  >
+                    <div className="relative w-full h-full transition-transform duration-500 hover:rotate-y-12">
+                      <ProfileCard
+                        profile={profile}
+                        showPaywall={!user.hasPaid}
+                       onClick={() => handleProfileClick(profile as Profile)}
+                      />
+                      {likedProfiles.has(profile.id) && (
+                        <div className="absolute top-4 right-4 bg-red-500 rounded-full p-2">
+                          <Heart className="w-4 h-4 text-white fill-current" />
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
+          
           {/* Notifications */}
           <div className="glass-effect rounded-2xl p-6 mb-8">
             <div className="flex items-center space-x-2 mb-4">

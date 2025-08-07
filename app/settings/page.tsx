@@ -1,8 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import type React from "react"
 import { useRouter } from "next/navigation"
+import { supabase } from "@/lib/supabase"
 import { useUser } from "@/contexts/UserContext"
 import { useLanguage } from "@/contexts/LanguageContext"
 import Navbar from "@/components/Navbar"
@@ -25,8 +25,6 @@ import {
 } from "lucide-react"
 
 export default function SettingsPage() {
-  // ...everything else stays the same (copy from your original)
-
   const router = useRouter()
   const { user, isLoggedIn, setUser } = useUser()
   const { language } = useLanguage()
@@ -60,43 +58,67 @@ export default function SettingsPage() {
         newPassword: "",
         confirmPassword: "",
       })
-      // TODO: Load existing profile pictures from database
-      setExistingPics(["/placeholder.svg?height=200&width=200", "/placeholder.svg?height=200&width=200"])
+      setIsProfileFrozen(user["is-frozen"] || false)
+      setExistingPics(user.profile_pictures || [])
     }
   }, [isLoggedIn, user, router])
 
-  if (!isLoggedIn || !user) {
-    return null
+ const handleSave = async (e: React.FormEvent) => {
+  e.preventDefault();
+  setIsSaving(true);
+
+  try {
+    // 1. Upload NEW images only
+    const uploadedUrls = [...existingPics];
+    
+    for (const file of profilePics) {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${user.id}-${Date.now()}.${fileExt}`;
+      const filePath = `${user.id}/${fileName}`; // Folder per user
+
+      // A. Upload to storage
+      const { error: uploadError } = await supabase.storage
+        .from('profile-images') // Match your bucket name exactly
+        .upload(filePath, file);
+
+      if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
+
+      // B. Get public URL
+      const { data: { publicUrl } } = supabase.storage
+        .from('profile-images')
+        .getPublicUrl(filePath);
+
+      uploadedUrls.push(publicUrl);
+    }
+
+    // 2. Update user record
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ profile_pictures: uploadedUrls })
+      .eq('id', user.id);
+
+    if (updateError) throw new Error(`DB update failed: ${updateError.message}`);
+
+    // 3. Update state
+    setExistingPics(uploadedUrls);
+    setProfilePics([]);
+    alert("Changes saved successfully!");
+
+  } catch (error) {
+    console.error("Save error:", error);
+ alert(error instanceof Error ? error.message : "Unknown error");
+  } finally {
+    setIsSaving(false);
   }
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setIsSaving(true)
-
-    // TODO: Integrate with backend
-    setTimeout(() => {
-      setUser({
-        ...user,
-        name: formData.name,
-        email: formData.email,
-        country: formData.country,
-        bio: formData.bio,
-      })
-      setIsSaving(false)
-      alert("Settings saved successfully!")
-    }, 1000)
-  }
-
+};
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const newFiles = Array.from(e.target.files)
       const totalFiles = existingPics.length + profilePics.length + newFiles.length
-
       if (totalFiles > 5) {
         alert("Maximum 5 photos allowed")
         return
       }
-
       setProfilePics([...profilePics, ...newFiles])
     }
   }
@@ -111,27 +133,77 @@ export default function SettingsPage() {
     setExistingPics(newExisting)
   }
 
-  const handleFreezeProfile = () => {
-    setIsProfileFrozen(!isProfileFrozen)
-    // TODO: Update in database
-    alert(
-      isProfileFrozen
-        ? "Profile unfrozen! You can now receive likes and messages."
-        : "Profile frozen! You won't receive likes or messages, but can still send them.",
-    )
-  }
+  const handleFreezeProfile = async () => {
+  const newStatus = !isProfileFrozen;
+  
+  const { error } = await supabase
+    .from('users')
+    .update({ "is-frozen": newStatus })
+    .eq('id', user.id);
 
-  const handleDeleteAccount = () => {
-    // TODO: Integrate with backend to delete user
-    setUser(null)
-    router.push("/")
-    alert("Account deleted successfully")
+  if (!error) {
+    setIsProfileFrozen(newStatus);
+    // Test immediately:
+    const { data } = await supabase
+      .from('users')
+      .select('is-frozen')
+      .eq('id', user.id)
+      .single();
+      
+   console.log("Current DB status:", (data as { "is-frozen"?: boolean })?.["is-frozen"]);
   }
+};
+const handleDeleteAccount = async () => {
+  try {
+    const res = await fetch('/api/delete-account', {
+      method: 'POST',
+      headers: { 
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({ userId: user.id })
+    })
 
-  const handleLogout = () => {
-    setUser(null)
-    router.push("/")
+    // Handle non-JSON responses
+    const contentType = res.headers.get('content-type')
+    if (!contentType?.includes('application/json')) {
+      const text = await res.text()
+      throw new Error(`Server returned: ${text.slice(0, 100)}...`)
+    }
+
+    const data = await res.json()
+    
+    if (!res.ok) {
+      throw new Error(data.error || 'Account deletion failed')
+    }
+
+  // Success flow
+await supabase.auth.signOut();
+setUser(null);
+router.push('/');
+
+} catch (error) {
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  
+  console.error('Complete deletion error:', {
+    message: errorMessage,
+    userId: user?.id,
+    time: new Date().toISOString()
+  });
+
+  alert(`Deletion failed: ${errorMessage}`);
+}
+}
+const handleLogout = async () => {
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    console.error('Logout error:', error);
+    alert('Logout failed');
+  } else {
+    setUser(null);
+    router.push('/login');
   }
+};
 
   return (
     <div className="min-h-screen">
