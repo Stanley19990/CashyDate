@@ -1,5 +1,5 @@
 "use client"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import Image from "next/image"
 import {
   X,
@@ -13,8 +13,11 @@ import {
   Shield,
   Ban,
   Flag,
+  CheckCircle2
 } from "lucide-react"
 import { useUser } from "../contexts/UserContext"
+import { supabase } from "@/lib/supabase"
+import toast from "react-hot-toast"
 
 interface Profile {
   id: string
@@ -46,6 +49,29 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
   const [reportReason, setReportReason] = useState("")
   const [isBlocked, setIsBlocked] = useState(false)
   const [isLiked, setIsLiked] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+
+  // In your ProfileModal.tsx, update the useEffect for checking block status:
+useEffect(() => {
+  const checkBlockStatus = async () => {
+    if (!user?.id || !profile?.id) return;
+    
+    const { data, error } = await supabase
+      .from('user_blocks')
+      .select()
+      .eq('blocker_id', user.id)
+      .eq('blocked_id', profile.id) // Make sure we're checking THIS specific profile
+      .maybeSingle(); // Use maybeSingle instead of single to handle null cases
+    
+    if (!error) {
+      setIsBlocked(!!data);
+    }
+  };
+
+  if (isOpen) {
+    checkBlockStatus();
+  }
+}, [isOpen, user?.id, profile?.id]); // Add profile?.id to dependencies
 
   if (!isOpen || !profile) return null
 
@@ -53,7 +79,7 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
 
   const handleSendMessage = () => {
     if (isBlocked) {
-      alert("You have blocked this user. Unblock them first to send a message.")
+      toast.error("You have blocked this user. Unblock them first to send a message.")
       return
     }
     onSendMessage(profile.id)
@@ -62,28 +88,88 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
 
   const handleSendLike = () => {
     if (isBlocked) {
-      alert("You have blocked this user. Unblock them first to like their profile.")
+      toast.error("You have blocked this user. Unblock them first to like their profile.")
       return
     }
     setIsLiked(!isLiked)
     onSendLike(profile.id)
   }
+const handleBlockUser = async () => {
+  if (!user?.id || !profile?.id || isLoading) return;
+  setIsLoading(true);
 
-  const handleBlockUser = () => {
-    setIsBlocked(!isBlocked)
-    alert(isBlocked ? `${profile.name} has been unblocked` : `${profile.name} has been blocked`)
+  try {
+    if (isBlocked) {
+      // Unblock user
+      const { error } = await supabase
+        .from('user_blocks')
+        .delete()
+        .match({
+          blocker_id: user.id,
+          blocked_id: profile.id
+        });
+
+      if (error) throw error;
+      toast.success(`${profile.name} has been unblocked`);
+    } else {
+      // Block user - using upsert with proper typing
+      const { data, error } = await supabase
+        .from('user_blocks')
+        .upsert({
+          blocker_id: user.id,
+          blocked_id: profile.id,
+          created_at: new Date().toISOString()
+        })
+        .select();
+
+      if (error) throw error;
+      toast.success(`${profile.name} has been blocked`);
+    }
+
+    setIsBlocked(!isBlocked);
+    if (!isBlocked) onClose();
+  } catch (error) {
+    console.error('Block error:', error);
+    toast.error(
+      error instanceof Error 
+        ? error.message.includes('duplicate') 
+          ? 'User already blocked'
+          : error.message
+        : 'Action failed'
+    );
+  } finally {
+    setIsLoading(false);
   }
-
-  const handleReportUser = () => {
-    if (!reportReason.trim()) {
-      alert("Please select a reason for reporting")
+};
+  const handleReportUser = async () => {
+    if (!reportReason.trim() || !user?.id || !profile.id) {
+      toast.error("Please select a reason for reporting")
       return
     }
 
-    // TODO: Send report to backend
-    alert(`${profile.name} has been reported for: ${reportReason}`)
-    setShowReportModal(false)
-    setReportReason("")
+    setIsLoading(true)
+    
+    try {
+      const { error } = await supabase
+        .from('user_reports')
+        .insert({
+          reporter_id: user.id,
+          reported_id: profile.id,
+          reason: reportReason,
+          status: 'pending',
+          created_at: new Date().toISOString()
+        })
+      
+      if (error) throw error
+      
+      toast.success('Report submitted. We\'ll review it shortly.')
+      setShowReportModal(false)
+      setReportReason("")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to submit report')
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   const reportReasons = [
@@ -132,27 +218,33 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
             {/* Block Button */}
             <button
               onClick={handleBlockUser}
+              disabled={isLoading}
               className={`p-2 rounded-full transition-colors ${
                 isBlocked
                   ? "bg-green-500/20 hover:bg-green-500/30 text-green-400"
                   : "bg-red-500/20 hover:bg-red-500/30 text-red-400"
-              }`}
+              } ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
               title={isBlocked ? "Unblock User" : "Block User"}
             >
-              <Ban className="w-5 h-5" />
+              {isBlocked ? <CheckCircle2 className="w-5 h-5" /> : <Ban className="w-5 h-5" />}
             </button>
 
             {/* Report Button */}
             <button
               onClick={() => setShowReportModal(true)}
-              className="p-2 hover:bg-white/10 rounded-full transition-colors text-orange-400"
+              disabled={isLoading}
+              className="p-2 hover:bg-white/10 rounded-full transition-colors text-orange-400 disabled:opacity-50"
               title="Report User"
             >
               <Flag className="w-5 h-5" />
             </button>
 
             {/* Close Button */}
-            <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-full transition-colors">
+            <button 
+              onClick={onClose}
+              disabled={isLoading}
+              className="p-2 hover:bg-white/10 rounded-full transition-colors disabled:opacity-50"
+            >
               <X className="w-6 h-6 text-white" />
             </button>
           </div>
@@ -168,9 +260,10 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
             </p>
             <button
               onClick={handleBlockUser}
-              className="bg-green-500 hover:bg-green-600 px-6 py-3 rounded-xl text-white font-medium transition-all"
+              disabled={isLoading}
+              className="bg-green-500 hover:bg-green-600 px-6 py-3 rounded-xl text-white font-medium transition-all disabled:opacity-50"
             >
-              Unblock User
+              {isLoading ? 'Processing...' : 'Unblock User'}
             </button>
           </div>
         ) : (
@@ -288,25 +381,29 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
               <div className="flex space-x-4 pt-6">
                 <button
                   onClick={handleSendLike}
+                  disabled={isLoading}
                   className={`flex-1 py-4 rounded-xl text-white font-bold transition-all flex items-center justify-center space-x-2 ${
                     isLiked
                       ? "bg-gradient-to-r from-red-600 to-pink-600 hover:from-red-700 hover:to-pink-700"
                       : "bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600"
-                  }`}
+                  } ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
                 >
                   <Heart className={`w-5 h-5 ${isLiked ? "fill-current" : ""}`} />
                   <span>{isLiked ? "Liked!" : "Send Like"}</span>
                 </button>
                 <button
                   onClick={handleSendMessage}
-                  className="flex-1 bg-gradient-to-r from-pink-500 to-purple-500 py-4 rounded-xl text-white font-bold hover:from-pink-600 hover:to-purple-600 transition-all flex items-center justify-center space-x-2"
+                  disabled={isLoading}
+                  className={`flex-1 bg-gradient-to-r from-pink-500 to-purple-500 py-4 rounded-xl text-white font-bold hover:from-pink-600 hover:to-purple-600 transition-all flex items-center justify-center space-x-2 ${
+                    isLoading ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
                 >
                   <MessageCircle className="w-5 h-5" />
                   <span>Send Message</span>
                 </button>
               </div>
 
-              {!user?.hasPaid && (
+              {!user?.has_paid && (
                 <div className="bg-gradient-to-r from-pink-500/20 to-purple-500/20 border border-pink-400/30 rounded-xl p-4 text-center">
                   <p className="text-white/80 text-sm">Upgrade to premium to send unlimited messages and likes!</p>
                 </div>
@@ -357,9 +454,12 @@ export default function ProfileModal({ profile, isOpen, onClose, onSendMessage, 
               </button>
               <button
                 onClick={handleReportUser}
-                className="flex-1 bg-red-500 hover:bg-red-600 py-3 rounded-xl text-white font-medium transition-all"
+                disabled={!reportReason || isLoading}
+                className={`flex-1 bg-red-500 hover:bg-red-600 py-3 rounded-xl text-white font-medium transition-all ${
+                  isLoading ? 'opacity-50 cursor-not-allowed' : ''
+                }`}
               >
-                Report
+                {isLoading ? 'Reporting...' : 'Report'}
               </button>
             </div>
           </div>

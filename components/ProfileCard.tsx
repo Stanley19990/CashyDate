@@ -1,6 +1,9 @@
 "use client"
 import Image from "next/image"
-import { MapPin, Crown, Heart } from "lucide-react"
+import { MapPin, Crown, Heart, Ban, Flag, CheckCircle2 } from "lucide-react"
+import { useState, useEffect } from "react"
+import toast from "react-hot-toast"
+import { supabase } from "@/lib/supabase"
 
 interface Profile {
   id: string
@@ -10,18 +13,76 @@ interface Profile {
   role: "sugar" | "seeker"
   image: string
   isOnline: boolean
+  isBlocked?: boolean
 }
 
 interface ProfileCardProps {
-  profile: Profile
+  profile: Profile 
   onClick?: () => void
   showPaywall?: boolean
+  currentUserId?: string
+  onBlock?: (userId: string, isBlocked: boolean) => void
+  onReport?: (userId: string) => void
 }
 
-export default function ProfileCard({ profile, onClick, showPaywall = false }: ProfileCardProps) {
+export default function ProfileCard({ 
+  profile, 
+  onClick, 
+  showPaywall = false,
+  currentUserId,
+  onBlock,
+  onReport
+}: ProfileCardProps) {
+  const [localBlocked, setLocalBlocked] = useState(profile.isBlocked || false)
+
+  // In ProfileCard.tsx, update the useEffect:
+useEffect(() => {
+  const checkBlockStatus = async () => {
+    if (!currentUserId || !profile.id) return;
+    
+    const { data } = await supabase
+      .from('user_blocks')
+      .select()
+      .eq('blocker_id', currentUserId)
+      .eq('blocked_id', profile.id) // Specific to this profile
+      .maybeSingle();
+    
+    setLocalBlocked(!!data);
+  };
+
+  checkBlockStatus();
+}, [currentUserId, profile.id]); // Add profile.id to dependencies
+
+  const handleBlock = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!currentUserId) return
+    
+    try {
+      const newBlockedState = !localBlocked
+      setLocalBlocked(newBlockedState)
+      
+      if (onBlock) {
+        await onBlock(profile.id, newBlockedState)
+      }
+      
+      toast.success(newBlockedState ? 'User blocked' : 'User unblocked')
+    } catch (error) {
+      setLocalBlocked(prev => !prev)
+      toast.error('Action failed. Please try again.')
+    }
+  }
+
+  const handleReport = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (onReport) {
+      onReport(profile.id)
+    }
+  }
   return (
     <div
-      className="glass-effect rounded-2xl p-4 hover:scale-105 transition-all duration-300 cursor-pointer floating-animation"
+      className={`glass-effect rounded-2xl p-4 hover:scale-105 transition-all duration-300 cursor-pointer floating-animation ${
+        localBlocked ? 'opacity-60' : ''
+      }`}
       onClick={onClick}
     >
       <div className="relative">
@@ -49,12 +110,40 @@ export default function ProfileCard({ profile, onClick, showPaywall = false }: P
             </div>
           </div>
         )}
+
+        {/* Action buttons */}
+        {currentUserId && !showPaywall && (
+          <div className="absolute bottom-3 right-3 flex gap-2">
+            <button 
+              onClick={handleBlock}
+              className="p-2 bg-white/20 backdrop-blur-sm rounded-full hover:bg-red-500/80 transition-colors"
+              title={localBlocked ? "Unblock" : "Block"}
+            >
+              {localBlocked ? (
+                <CheckCircle2 className="w-4 h-4 text-green-400" />
+              ) : (
+                <Ban className="w-4 h-4 text-red-400" />
+              )}
+            </button>
+            
+            <button
+              onClick={handleReport}
+              className="p-2 bg-white/20 backdrop-blur-sm rounded-full hover:bg-yellow-500/80 transition-colors"
+              title="Report"
+            >
+              <Flag className="w-4 h-4 text-yellow-400" />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="mt-4">
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-bold text-white">
             {profile.name}, {profile.age}
+            {localBlocked && (
+              <span className="ml-2 text-xs bg-red-500 px-2 py-0.5 rounded-full">Blocked</span>
+            )}
           </h3>
           <div className="flex items-center space-x-1 text-pink-400">
             <MapPin className="w-4 h-4" />

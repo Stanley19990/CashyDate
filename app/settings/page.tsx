@@ -8,6 +8,7 @@ import { useLanguage } from "@/contexts/LanguageContext"
 import Navbar from "@/components/Navbar"
 import CountrySelect from "@/components/CountrySelect"
 import LanguageSwitcher from "@/components/LanguageSwitcher"
+import toast from "react-hot-toast"
 import {
   Settings,
   User,
@@ -41,82 +42,110 @@ export default function SettingsPage() {
 
   const [profilePics, setProfilePics] = useState<File[]>([])
   const [existingPics, setExistingPics] = useState<string[]>([])
-  const [isProfileFrozen, setIsProfileFrozen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [isFreezing, setIsFreezing] = useState(false)
 
   useEffect(() => {
     if (!isLoggedIn) {
       router.push("/login")
     } else if (user) {
       setFormData({
-        name: user.name,
-        email: user.email,
-        country: user.country,
+        name: user.name || "",
+        email: user.email || "",
+        country: user.country || "",
         bio: user.bio || "",
         currentPassword: "",
         newPassword: "",
         confirmPassword: "",
       })
-      setIsProfileFrozen(user["is-frozen"] || false)
       setExistingPics(user.profile_pictures || [])
     }
   }, [isLoggedIn, user, router])
 
- const handleSave = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setIsSaving(true);
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSaving(true);
 
-  try {
-    // 1. Upload NEW images only
-    const uploadedUrls = [...existingPics];
-    
-    for (const file of profilePics) {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${user.id}-${Date.now()}.${fileExt}`;
-      const filePath = `${user.id}/${fileName}`; // Folder per user
+    try {
+      if (!user) throw new Error("User not found");
 
-      // A. Upload to storage
-      const { error: uploadError } = await supabase.storage
-        .from('profile-images') // Match your bucket name exactly
-        .upload(filePath, file);
+      setUser((prev: typeof user) => prev ? {
+  ...prev,
+  profile_pictures: uploadedUrls,
+  name: formData.name,
+  country: formData.country,
+  bio: formData.bio
+} : null);
 
-      if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
+      const uploadedUrls = [...existingPics];
+      
+      for (const file of profilePics) {
+        const fileExt = file.name.split('.').pop();
+        const fileName = `${user.id}-${Date.now()}.${fileExt}`;
+        const filePath = `${user.id}/${fileName}`;
 
-      // B. Get public URL
-      const { data: { publicUrl } } = supabase.storage
-        .from('profile-images')
-        .getPublicUrl(filePath);
+        const { error: uploadError } = await supabase.storage
+          .from('profile-images')
+          .upload(filePath, file);
 
-      uploadedUrls.push(publicUrl);
+        if (uploadError) throw uploadError;
+
+        const { data: { publicUrl } } = supabase.storage
+          .from('profile-images')
+          .getPublicUrl(filePath);
+
+        uploadedUrls.push(publicUrl);
+      }
+
+      const { error: updateError } = await supabase
+        .from('users')
+        .update({ 
+          profile_pictures: uploadedUrls,
+          name: formData.name,
+          country: formData.country,
+          bio: formData.bio,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', user.id);
+
+      if (updateError) throw updateError;
+
+      setUser(prev => prev ? {
+        ...prev,
+        profile_pictures: uploadedUrls,
+        name: formData.name,
+        country: formData.country,
+        bio: formData.bio
+      } : null);
+
+      setExistingPics(uploadedUrls);
+      setProfilePics([]);
+      
+      toast.success('Changes saved successfully!', {
+        position: 'bottom-center',
+        duration: 3000
+      });
+
+    } catch (error) {
+      console.error("Save error:", error);
+      toast.error(error instanceof Error ? error.message : "Unknown error", {
+        position: 'bottom-center'
+      });
+      if (user) setUser(user);
+    } finally {
+      setIsSaving(false);
     }
+  };
 
-    // 2. Update user record
-    const { error: updateError } = await supabase
-      .from('users')
-      .update({ profile_pictures: uploadedUrls })
-      .eq('id', user.id);
-
-    if (updateError) throw new Error(`DB update failed: ${updateError.message}`);
-
-    // 3. Update state
-    setExistingPics(uploadedUrls);
-    setProfilePics([]);
-    alert("Changes saved successfully!");
-
-  } catch (error) {
-    console.error("Save error:", error);
- alert(error instanceof Error ? error.message : "Unknown error");
-  } finally {
-    setIsSaving(false);
-  }
-};
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const newFiles = Array.from(e.target.files)
       const totalFiles = existingPics.length + profilePics.length + newFiles.length
       if (totalFiles > 5) {
-        alert("Maximum 5 photos allowed")
+        toast.error("Maximum 5 photos allowed", {
+          position: 'bottom-center'
+        });
         return
       }
       setProfilePics([...profilePics, ...newFiles])
@@ -134,77 +163,92 @@ export default function SettingsPage() {
   }
 
   const handleFreezeProfile = async () => {
-  const newStatus = !isProfileFrozen;
-  
-  const { error } = await supabase
-    .from('users')
-    .update({ "is-frozen": newStatus })
-    .eq('id', user.id);
+    if (!user || isFreezing) return;
+    setIsFreezing(true);
 
-  if (!error) {
-    setIsProfileFrozen(newStatus);
-    // Test immediately:
-    const { data } = await supabase
-      .from('users')
-      .select('is-frozen')
-      .eq('id', user.id)
-      .single();
+    try {
+      const newStatus = !user.is_frozen;
       
-   console.log("Current DB status:", (data as { "is-frozen"?: boolean })?.["is-frozen"]);
-  }
-};
-const handleDeleteAccount = async () => {
-  try {
-    const res = await fetch('/api/delete-account', {
-      method: 'POST',
-      headers: { 
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify({ userId: user.id })
-    })
+setUser((prev: typeof user) => prev ? { 
+  ...prev, 
+  is_frozen: newStatus 
+} : null);
+      const { error } = await supabase
+        .from('users')
+        .update({ 
+          is_frozen: newStatus,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', user.id);
 
-    // Handle non-JSON responses
-    const contentType = res.headers.get('content-type')
-    if (!contentType?.includes('application/json')) {
-      const text = await res.text()
-      throw new Error(`Server returned: ${text.slice(0, 100)}...`)
+      if (error) throw error;
+
+      toast.success(`Profile ${newStatus ? 'frozen' : 'unfrozen'} successfully!`, {
+        position: 'bottom-center',
+        duration: 3000
+      });
+
+    } catch (error) {
+      console.error('Toggle freeze error:', error);
+      toast.error(`Error: ${error instanceof Error ? error.message : 'Operation failed'}`, {
+        position: 'bottom-center'
+      });
+      setUser(user);
+    } finally {
+      setIsFreezing(false);
     }
+  };
 
-    const data = await res.json()
-    
-    if (!res.ok) {
-      throw new Error(data.error || 'Account deletion failed')
+  const handleDeleteAccount = async () => {
+    try {
+      if (!user) throw new Error("No user found");
+
+      const res = await fetch('/api/delete-account', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({ userId: user.id })
+      })
+
+      const contentType = res.headers.get('content-type')
+      if (!contentType?.includes('application/json')) {
+        const text = await res.text()
+        throw new Error(`Server returned: ${text.slice(0, 100)}...`)
+      }
+
+      const data = await res.json()
+      
+      if (!res.ok) {
+        throw new Error(data.error || 'Account deletion failed')
+      }
+
+      await supabase.auth.signOut();
+      setUser(null);
+      router.push('/');
+
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error('Complete deletion error:', errorMessage);
+      toast.error(`Deletion failed: ${errorMessage}`, {
+        position: 'bottom-center'
+      });
     }
-
-  // Success flow
-await supabase.auth.signOut();
-setUser(null);
-router.push('/');
-
-} catch (error) {
-  const errorMessage = error instanceof Error ? error.message : String(error);
-  
-  console.error('Complete deletion error:', {
-    message: errorMessage,
-    userId: user?.id,
-    time: new Date().toISOString()
-  });
-
-  alert(`Deletion failed: ${errorMessage}`);
-}
-}
-const handleLogout = async () => {
-  const { error } = await supabase.auth.signOut();
-  if (error) {
-    console.error('Logout error:', error);
-    alert('Logout failed');
-  } else {
-    setUser(null);
-    router.push('/login');
   }
-};
 
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      console.error('Logout error:', error);
+      toast.error('Logout failed', {
+        position: 'bottom-center'
+      });
+    } else {
+      setUser(null);
+      router.push('/login');
+    }
+  };
   return (
     <div className="min-h-screen">
       <Navbar />
@@ -295,18 +339,30 @@ const handleLogout = async () => {
               <div className="space-y-3">
                 <button
                   onClick={handleFreezeProfile}
+                  disabled={isFreezing}
                   className={`w-full flex items-center justify-center space-x-2 px-4 py-3 rounded-xl font-medium transition-all ${
-                    isProfileFrozen
+                    user?.is_frozen
                       ? "bg-green-500 hover:bg-green-600 text-white"
                       : "bg-orange-500 hover:bg-orange-600 text-white"
-                  }`}
+                  } ${isFreezing ? "opacity-70 cursor-not-allowed" : ""}`}
                 >
-                  {isProfileFrozen ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                  <span>{isProfileFrozen ? "Unfreeze Profile" : "Freeze Profile"}</span>
+                  {isFreezing ? (
+                    <span>Processing...</span>
+                  ) : user?.is_frozen ? (
+                    <>
+                      <Play className="w-4 h-4" />
+                      <span>Unfreeze Profile</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-4 h-4" />
+                      <span>Freeze Profile</span>
+                    </>
+                  )}
                 </button>
 
                 <p className="text-white/60 text-sm text-center">
-                  {isProfileFrozen
+                  {user?.is_frozen
                     ? "Your profile is frozen. You won't receive likes or messages."
                     : "Your profile is active and visible to others."}
                 </p>

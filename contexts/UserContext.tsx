@@ -1,25 +1,24 @@
 "use client"
-import type React from "react"
 import { createContext, useContext, useState, useEffect } from "react"
 import { authService } from "../lib/auth"
-import type { Profile } from "../lib/supabase"
+import type { User } from "../lib/supabase"
 
 interface UserContextType {
-  user: Profile | null
+  user: User | null
   isLoggedIn: boolean
   currency: string
-  setUser: (user: Profile | null) => void
+  setUser: (user: User | null) => void
   logout: () => void
+  refreshUser: () => Promise<void>
 }
 
 const UserContext = createContext<UserContextType | undefined>(undefined)
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<Profile | null>(null)
+  const [user, setUser] = useState<User | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
-  // Currency mapping based on country
-  const getCurrency = (country: string) => {
+  const getCurrency = (country?: string) => {
     const currencyMap: Record<string, string> = {
       Cameroon: "2,500 XAF",
       Nigeria: "5,000 NGN",
@@ -32,11 +31,22 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       UK: "15 GBP",
       France: "18 EUR",
     }
-    return currencyMap[country] || "20 USD"
+    return country ? currencyMap[country] || "20 USD" : "20 USD"
+  }
+
+  const refreshUser = async () => {
+    try {
+      const session = await authService.getSession()
+      if (session?.user) {
+        const profile = await authService.getUserProfile(session.user.id)
+        setUser(profile)
+      }
+    } catch (error) {
+      console.error("Error refreshing user:", error)
+    }
   }
 
   useEffect(() => {
-    // Check for existing session
     const checkSession = async () => {
       try {
         const session = await authService.getSession()
@@ -45,7 +55,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           setUser(profile)
         }
       } catch (error) {
-        console.error("Error checking session:", error)
+        console.error("Session check error:", error)
       } finally {
         setIsLoading(false)
       }
@@ -62,9 +72,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const value = {
     user,
     isLoggedIn: !!user,
-    currency: user ? getCurrency(user.country) : "20 USD",
+    currency: getCurrency(user?.country),
     setUser,
     logout,
+    refreshUser
   }
 
   if (isLoading) {

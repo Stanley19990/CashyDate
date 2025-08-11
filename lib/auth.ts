@@ -1,5 +1,5 @@
-import { supabase } from "./supabase"
-import type { Profile } from "./supabase"
+import { supabase } from "./supabase";
+import type { User } from "./supabase";
 
 export const authService = {
   // Sign up new user
@@ -7,47 +7,56 @@ export const authService = {
     email: string,
     password: string,
     metadata: {
-      name: string
-      country: string
-      role: "sugar" | "seeker"
-      bio?: string
-      age: number
-      gender: string
-    },
+      name: string;
+      country: string;
+      role: "sugar" | "seeker";
+      bio?: string;
+      age: number;
+      gender: string;
+    }
   ) {
     try {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          data: metadata,
+          data: {
+            email,
+            name: metadata.name,
+          },
         },
-      })
+      });
 
-      if (error) throw error
+      if (error) throw error;
+      if (!data.user) throw new Error("User creation failed");
 
-      // Create profile in database using 'users' table instead of 'profiles'
-      if (data.user) {
-        const { error: profileError } = await supabase.from("users").insert({
+      const { error: profileError } = await supabase
+        .from("users")
+        .insert({
           id: data.user.id,
           email: data.user.email,
-          name: metadata.name,
-          age: metadata.age,
-          gender: metadata.gender,
-          country: metadata.country,
-          role: metadata.role,
-          bio: metadata.bio || "",
+          ...metadata,
           is_verified: false,
           has_paid: false,
           is_frozen: false,
         })
+        .select();
 
-        if (profileError) throw profileError
+      if (profileError) {
+        console.error("Profile creation failed:", profileError);
+        await supabase.auth.signOut();
+        throw new Error("Failed to create user profile");
       }
 
-      return { user: data.user, error: null }
+      const { data: newUser } = await supabase
+        .from("users")
+        .select("*")
+        .eq("id", data.user.id)
+        .single();
+
+      return { user: newUser, error: null };
     } catch (error: any) {
-      return { user: null, error: error.message }
+      return { user: null, error: error.message };
     }
   },
 
@@ -57,57 +66,76 @@ export const authService = {
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
-      })
+      });
 
-      if (error) throw error
+      if (error) throw error;
 
-      // Get user profile
-      const profile = await this.getUserProfile(data.user.id)
-      return { user: profile, error: null }
+      const profile = await this.getUserProfile(data.user.id);
+      if (!profile) {
+        await this.signOut();
+        throw new Error("User profile not found");
+      }
+      
+      return { user: profile, error: null };
     } catch (error: any) {
-      return { user: null, error: error.message }
+      return { user: null, error: error.message };
     }
   },
 
   // Sign out user
   async signOut() {
-    const { error } = await supabase.auth.signOut()
-    return { error }
+    const { error } = await supabase.auth.signOut();
+    return { error };
   },
 
   // Get user profile
-  async getUserProfile(userId: string): Promise<Profile | null> {
+  async getUserProfile(userId: string): Promise<User | null> {
     try {
       const { data, error } = await supabase
         .from("users")
-        .select(`
-          *,
-          profile_images (*)
-        `)
+        .select("*")
         .eq("id", userId)
-        .single()
+        .maybeSingle();
 
-      if (error) throw error
-      return data
+      if (error) throw error;
+      return data;
     } catch (error) {
-      console.error("Error fetching user profile:", error)
-      return null
+      console.error("Error fetching user:", error);
+      return null;
     }
   },
 
   // Reset password
   async resetPassword(email: string) {
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/reset-password`,
-    })
-    return { error }
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      return { error };
+    } catch (error: any) {
+      return { error: error.message };
+    }
+  },
+
+  // Update password
+  async updatePassword(newPassword: string) {
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      return { error };
+    } catch (error: any) {
+      return { error: error.message };
+    }
   },
 
   // Get current session
   async getSession() {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession()
-    return session
+    const { data, error } = await supabase.auth.getSession();
+    if (error) {
+      console.error("Session error:", error);
+      return null;
+    }
+    return data.session;
   },
-}
+};

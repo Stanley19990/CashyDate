@@ -17,7 +17,8 @@ export interface User {
   is_premium: boolean
   is_frozen: boolean
   created_at: string
-  updated_at: string
+  has_paid: boolean;  // Add this line
+  profile_pictures?: string[]; // Add this line
 }
 
 export interface ProfileImage {
